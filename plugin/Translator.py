@@ -102,7 +102,7 @@ class GoogTranslate(FlowLauncher):
         return {}
 
     def get_default_to_language(self):
-        to_lang = self.settings.get("to_lang", "en")
+        to_lang = (self.settings or {}).get("to_lang", "en")
         if to_lang and isinstance(to_lang, str) and to_lang.strip():
             return to_lang.strip()
         return "en"
