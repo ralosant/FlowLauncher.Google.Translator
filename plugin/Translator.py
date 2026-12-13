@@ -91,7 +91,7 @@ def normalize_language(code):
     return code.lower().replace("_", "-")
 
 
-def translate_pair(query, first, second, fallback):
+def translate_pair(query, first, second):
     """Translate between two configured languages based on Google's detection."""
     first_code, second_code = map(normalize_language, (first, second))
     pair = (first_code, second_code)
@@ -100,7 +100,7 @@ def translate_pair(query, first, second, fallback):
         chinese = any("\u3400" <= char <= "\u9fff" for char in query)
         target = "en" if chinese else "zh-CN"
     else:
-        target = fallback
+        target = first
 
     translation, detected_lang = translate(query, target)
     source = normalize_language(detected_lang)
@@ -108,7 +108,7 @@ def translate_pair(query, first, second, fallback):
     if not matches:
         matches = [index for index, code in enumerate(pair)
                    if code.split("-", 1)[0] == source.split("-", 1)[0]]
-    expected = (first, second)[1 - matches[0]] if len(matches) == 1 else fallback
+    expected = (first, second)[1 - matches[0]] if len(matches) == 1 else first
     if normalize_language(expected) != normalize_language(target):
         translation, detected_lang = translate(query, expected)
     return translation, detected_lang, expected
@@ -133,12 +133,14 @@ class GoogTranslate(FlowLauncher):
         raw_query = query.strip()
         default_to_lang = self.get_default_to_language()
         settings = self.settings or {}
-        auto_pair = settings.get("auto_language_pair") is True
-        first = (settings.get("pair_language_1") or "en").strip() or "en"
-        second = (settings.get("pair_language_2") or "zh-CN").strip() or "zh-CN"
+        second = (settings.get("alternate_language") or "zh-CN").strip() or "zh-CN"
+        auto_pair = (
+            settings.get("auto_language_pair") is True
+            and normalize_language(default_to_lang) != normalize_language(second)
+        )
 
         if not raw_query:
-            default_hint = f"{first} <-> {second}" if auto_pair else f"Default target: {default_to_lang}"
+            default_hint = f"{default_to_lang} <-> {second}" if auto_pair else f"Default target: {default_to_lang}"
             results.append({
                 "Title": "Type text to translate",
                 "SubTitle": f"Use ':target text' (e.g. :it hello) or 'source:target text'. {default_hint}",
@@ -177,7 +179,7 @@ class GoogTranslate(FlowLauncher):
         try:
             if auto_pair and not explicit_languages:
                 translation, detected_lang, to_language = translate_pair(
-                    text_to_translate, first, second, default_to_lang
+                    text_to_translate, default_to_lang, second
                 )
             else:
                 translation, detected_lang = translate(
