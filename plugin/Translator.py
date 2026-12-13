@@ -8,12 +8,11 @@ This plugin allows translation using Google Translate and copy it.
 from functools import lru_cache
 import html
 import json
-import subprocess
 import urllib.error
 import urllib.parse
 import urllib.request
 
-from flowlauncher import FlowLauncher, FlowLauncherAPI
+from flowlauncher import FlowLauncher
 
 
 def is_lang_code(code):
@@ -86,11 +85,6 @@ def translate(to_translate, to_language="en", from_language="auto"):
     if last_err:
         raise last_err
     return "", from_language
-
-
-def copy2clip(txt):
-    """Put translation into clipboard safely using Windows clip command with UTF-16."""
-    subprocess.run(["clip"], input=txt.strip().encode("utf-16le"), check=True)
 
 
 class GoogTranslate(FlowLauncher):
@@ -166,8 +160,8 @@ class GoogTranslate(FlowLauncher):
                     "IcoPath": "images/gt.png",
                     "ContextData": "ctxData",
                     "JsonRPCAction": {
-                        "method": "copy",
-                        "parameters": [translation]
+                        "method": "Flow.Launcher.CopyToClipboard",
+                        "parameters": [translation, False, False]
                     }
                 })
         except urllib.error.HTTPError as e:
@@ -193,14 +187,6 @@ class GoogTranslate(FlowLauncher):
             })
 
         return results
-
-    def copy(self, ans):
-        """Copy translation to clipboard."""
-        try:
-            copy2clip(ans)
-            FlowLauncherAPI.show_msg("Copied to clipboard", ans)
-        except Exception as e:
-            FlowLauncherAPI.show_msg("Clipboard Error", str(e))
 
 
 if __name__ == "__main__":
