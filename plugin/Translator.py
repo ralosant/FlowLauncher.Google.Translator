@@ -87,6 +87,33 @@ def translate(to_translate, to_language="en", from_language="auto"):
     return "", from_language
 
 
+def normalize_language(code):
+    return code.lower().replace("_", "-")
+
+
+def translate_pair(query, first, second, fallback):
+    """Translate between two configured languages based on Google's detection."""
+    first_code, second_code = map(normalize_language, (first, second))
+    pair = (first_code, second_code)
+    # Short-circuit the most common pair to one request whenever possible.
+    if set(pair) == {"en", "zh-cn"}:
+        chinese = any("\u3400" <= char <= "\u9fff" for char in query)
+        target = "en" if chinese else "zh-CN"
+    else:
+        target = fallback
+
+    translation, detected_lang = translate(query, target)
+    source = normalize_language(detected_lang)
+    matches = [index for index, code in enumerate(pair) if code == source]
+    if not matches:
+        matches = [index for index, code in enumerate(pair)
+                   if code.split("-", 1)[0] == source.split("-", 1)[0]]
+    expected = (first, second)[1 - matches[0]] if len(matches) == 1 else fallback
+    if normalize_language(expected) != normalize_language(target):
+        translation, detected_lang = translate(query, expected)
+    return translation, detected_lang, expected
+
+
 class GoogTranslate(FlowLauncher):
 
     @property
@@ -105,11 +132,16 @@ class GoogTranslate(FlowLauncher):
         results = []
         raw_query = query.strip()
         default_to_lang = self.get_default_to_language()
+        settings = self.settings or {}
+        auto_pair = settings.get("auto_language_pair") is True
+        first = (settings.get("pair_language_1") or "en").strip() or "en"
+        second = (settings.get("pair_language_2") or "zh-CN").strip() or "zh-CN"
 
         if not raw_query:
+            default_hint = f"{first} <-> {second}" if auto_pair else f"Default target: {default_to_lang}"
             results.append({
                 "Title": "Type text to translate",
-                "SubTitle": f"Use ':target text' (e.g. :it hello) or 'source:target text'. Default target: {default_to_lang}",
+                "SubTitle": f"Use ':target text' (e.g. :it hello) or 'source:target text'. {default_hint}",
                 "IcoPath": "images/gt.png",
                 "ContextData": "ctxData"
             })
@@ -121,7 +153,8 @@ class GoogTranslate(FlowLauncher):
         to_language = default_to_lang
         text_to_translate = raw_query
 
-        if is_valid_lang_spec(first_word):
+        explicit_languages = is_valid_lang_spec(first_word)
+        if explicit_languages:
             lang_parts = first_word.split(":", 1)
             src = lang_parts[0].strip()
             dst = lang_parts[1].strip()
@@ -142,9 +175,14 @@ class GoogTranslate(FlowLauncher):
                 return results
 
         try:
-            translation, detected_lang = translate(
-                text_to_translate, to_language, from_language
-            )
+            if auto_pair and not explicit_languages:
+                translation, detected_lang, to_language = translate_pair(
+                    text_to_translate, first, second, default_to_lang
+                )
+            else:
+                translation, detected_lang = translate(
+                    text_to_translate, to_language, from_language
+                )
 
             if not translation:
                 results.append({
