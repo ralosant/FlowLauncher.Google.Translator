@@ -2,6 +2,18 @@ Settings:
   - type: input
     attributes:
       name: to_lang
-      label: "Default translation language:"
+      label: "Default target language"
       defaultValue: "en"
-      description: Language code for translations (e.g. en, it, es, fr, de)
+      description: "Also the first language when auto-switching is enabled."
+  - type: checkbox
+    attributes:
+      name: auto_language_pair
+      label: "Auto-switch between two languages"
+      defaultValue: false
+      description: "Translate to the other language in the pair. Other inputs use the default target."
+  - type: input
+    attributes:
+      name: alternate_language
+      label: "Alternate language"
+      defaultValue: "zh-CN"
+      description: "Used only when auto-switching is enabled."

@@ -8,12 +8,11 @@ This plugin allows translation using Google Translate and copy it.
 from functools import lru_cache
 import html
 import json
-import subprocess
 import urllib.error
 import urllib.parse
 import urllib.request
 
-from flowlauncher import FlowLauncher, FlowLauncherAPI
+from flowlauncher import FlowLauncher
 
 
 def is_lang_code(code):
@@ -88,9 +87,31 @@ def translate(to_translate, to_language="en", from_language="auto"):
     return "", from_language
 
 
-def copy2clip(txt):
-    """Put translation into clipboard safely using Windows clip command with UTF-16."""
-    subprocess.run(["clip"], input=txt.strip().encode("utf-16le"), check=True)
+def normalize_language(code):
+    return code.lower().replace("_", "-")
+
+
+def translate_pair(query, first, second):
+    """Translate between two configured languages based on Google's detection."""
+    first_code, second_code = map(normalize_language, (first, second))
+    pair = (first_code, second_code)
+    # Short-circuit the most common pair to one request whenever possible.
+    if set(pair) == {"en", "zh-cn"}:
+        chinese = any("\u3400" <= char <= "\u9fff" for char in query)
+        target = "en" if chinese else "zh-CN"
+    else:
+        target = first
+
+    translation, detected_lang = translate(query, target)
+    source = normalize_language(detected_lang)
+    matches = [index for index, code in enumerate(pair) if code == source]
+    if not matches:
+        matches = [index for index, code in enumerate(pair)
+                   if code.split("-", 1)[0] == source.split("-", 1)[0]]
+    expected = (first, second)[1 - matches[0]] if len(matches) == 1 else first
+    if normalize_language(expected) != normalize_language(target):
+        translation, detected_lang = translate(query, expected)
+    return translation, detected_lang, expected
 
 
 class GoogTranslate(FlowLauncher):
@@ -111,11 +132,18 @@ class GoogTranslate(FlowLauncher):
         results = []
         raw_query = query.strip()
         default_to_lang = self.get_default_to_language()
+        settings = self.settings or {}
+        second = (settings.get("alternate_language") or "zh-CN").strip() or "zh-CN"
+        auto_pair = (
+            settings.get("auto_language_pair") is True
+            and normalize_language(default_to_lang) != normalize_language(second)
+        )
 
         if not raw_query:
+            default_hint = f"{default_to_lang} <-> {second}" if auto_pair else f"Default target: {default_to_lang}"
             results.append({
                 "Title": "Type text to translate",
-                "SubTitle": f"Use ':target text' (e.g. :it hello) or 'source:target text'. Default target: {default_to_lang}",
+                "SubTitle": f"Use ':target text' (e.g. :it hello) or 'source:target text'. {default_hint}",
                 "IcoPath": "images/gt.png",
                 "ContextData": "ctxData"
             })
@@ -127,7 +155,8 @@ class GoogTranslate(FlowLauncher):
         to_language = default_to_lang
         text_to_translate = raw_query
 
-        if is_valid_lang_spec(first_word):
+        explicit_languages = is_valid_lang_spec(first_word)
+        if explicit_languages:
             lang_parts = first_word.split(":", 1)
             src = lang_parts[0].strip()
             dst = lang_parts[1].strip()
@@ -148,9 +177,14 @@ class GoogTranslate(FlowLauncher):
                 return results
 
         try:
-            translation, detected_lang = translate(
-                text_to_translate, to_language, from_language
-            )
+            if auto_pair and not explicit_languages:
+                translation, detected_lang, to_language = translate_pair(
+                    text_to_translate, default_to_lang, second
+                )
+            else:
+                translation, detected_lang = translate(
+                    text_to_translate, to_language, from_language
+                )
 
             if not translation:
                 results.append({
@@ -166,8 +200,8 @@ class GoogTranslate(FlowLauncher):
                     "IcoPath": "images/gt.png",
                     "ContextData": "ctxData",
                     "JsonRPCAction": {
-                        "method": "copy",
-                        "parameters": [translation]
+                        "method": "Flow.Launcher.CopyToClipboard",
+                        "parameters": [translation, False, False]
                     }
                 })
         except urllib.error.HTTPError as e:
@@ -193,14 +227,6 @@ class GoogTranslate(FlowLauncher):
             })
 
         return results
-
-    def copy(self, ans):
-        """Copy translation to clipboard."""
-        try:
-            copy2clip(ans)
-            FlowLauncherAPI.show_msg("Copied to clipboard", ans)
-        except Exception as e:
-            FlowLauncherAPI.show_msg("Clipboard Error", str(e))
 
 
 if __name__ == "__main__":

@@ -20,6 +20,8 @@ Select a result or press Enter to copy the translation to your clipboard.
 
 ## Settings
 
+- **Auto-switch between two languages** (off by default): translates between the **Default target language** (`en` by default) and the **Alternate language** (`zh-CN` by default). For example, `tr 你好` translates to English and `tr hello` to Chinese. Both codes can be changed, for example to `ja` and `fr`. Other detected languages and source-only overrides use the default target. Explicit targets, such as `tr :fr hello`, take precedence.
+
 You can customize the default target language (`to_lang`, e.g. `it`, `en`, `es`, `fr`, `de`, `ja`, etc.) in the Flow Launcher plugin settings.
 
 ---
