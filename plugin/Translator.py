@@ -5,14 +5,108 @@ Google Translate in Flowlauncher.
 This plugin allows translation using Google Translate and copy it.
 """
 
+import ctypes
 from functools import lru_cache
 import html
 import json
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
 
-from flowlauncher import FlowLauncher
+from flowlauncher import FlowLauncher, FlowLauncherAPI
+
+
+CF_UNICODETEXT = 13
+GMEM_MOVEABLE = 0x0002
+
+
+@lru_cache(maxsize=1)
+def _win32_clipboard():
+    """Bind Win32 clipboard functions with full 64-bit pointer signatures."""
+    from ctypes import wintypes
+
+    user32 = ctypes.WinDLL("user32", use_last_error=True)
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+
+    # Declare full pointer widths so 64-bit handles are not truncated to c_int.
+    user32.OpenClipboard.argtypes = [wintypes.HWND]
+    user32.OpenClipboard.restype = wintypes.BOOL
+    user32.CloseClipboard.argtypes = []
+    user32.CloseClipboard.restype = wintypes.BOOL
+    user32.EmptyClipboard.argtypes = []
+    user32.EmptyClipboard.restype = wintypes.BOOL
+    user32.SetClipboardData.argtypes = [wintypes.UINT, wintypes.HANDLE]
+    user32.SetClipboardData.restype = wintypes.HANDLE
+
+    kernel32.GlobalAlloc.argtypes = [wintypes.UINT, ctypes.c_size_t]
+    kernel32.GlobalAlloc.restype = wintypes.HGLOBAL
+    kernel32.GlobalLock.argtypes = [wintypes.HGLOBAL]
+    kernel32.GlobalLock.restype = wintypes.LPVOID
+    kernel32.GlobalUnlock.argtypes = [wintypes.HGLOBAL]
+    kernel32.GlobalUnlock.restype = wintypes.BOOL
+    kernel32.GlobalFree.argtypes = [wintypes.HGLOBAL]
+    kernel32.GlobalFree.restype = wintypes.HGLOBAL
+
+    return user32, kernel32
+
+
+def _raise_last_winerror(fallback_message):
+    """Raise the last Win32 error or a fallback OSError."""
+    err = ctypes.get_last_error()
+    if err:
+        raise ctypes.WinError(err)
+    raise OSError(fallback_message)
+
+
+def set_clipboard_text(text, retries=20, delay=0.025):
+    """Write UTF-16LE text directly to the Windows clipboard in a single lock."""
+    user32, kernel32 = _win32_clipboard()
+    # Measure bytes directly so UTF-16 surrogate pairs are never truncated.
+    raw = (text or "").encode("utf-16-le") + b"\x00\x00"
+
+    opened = False
+    attempts = max(1, retries)
+    for attempt in range(attempts):
+        if user32.OpenClipboard(None):
+            opened = True
+            break
+        if attempt < attempts - 1:
+            time.sleep(delay)
+
+    if not opened:
+        _raise_last_winerror("OpenClipboard failed")
+
+    try:
+        if not user32.EmptyClipboard():
+            _raise_last_winerror("EmptyClipboard failed")
+
+        h_mem = kernel32.GlobalAlloc(GMEM_MOVEABLE, len(raw))
+        if not h_mem:
+            _raise_last_winerror("GlobalAlloc failed")
+
+        ptr = kernel32.GlobalLock(h_mem)
+        if not ptr:
+            err = ctypes.get_last_error()
+            kernel32.GlobalFree(h_mem)
+            if err:
+                raise ctypes.WinError(err)
+            raise OSError("GlobalLock failed")
+
+        try:
+            ctypes.memmove(ptr, raw, len(raw))
+        finally:
+            kernel32.GlobalUnlock(h_mem)
+
+        # System owns h_mem after SetClipboardData succeeds; free only on failure.
+        if not user32.SetClipboardData(CF_UNICODETEXT, h_mem):
+            err = ctypes.get_last_error()
+            kernel32.GlobalFree(h_mem)
+            if err:
+                raise ctypes.WinError(err)
+            raise OSError("SetClipboardData failed")
+    finally:
+        user32.CloseClipboard()
 
 
 def is_lang_code(code):
@@ -200,8 +294,8 @@ class GoogTranslate(FlowLauncher):
                     "IcoPath": "images/gt.png",
                     "ContextData": "ctxData",
                     "JsonRPCAction": {
-                        "method": "Flow.Launcher.CopyToClipboard",
-                        "parameters": [translation, False, False]
+                        "method": "copy_to_clipboard",
+                        "parameters": [translation]
                     }
                 })
         except urllib.error.HTTPError as e:
@@ -227,6 +321,13 @@ class GoogTranslate(FlowLauncher):
             })
 
         return results
+
+    def copy_to_clipboard(self, text):
+        """Copy translated text to the clipboard without triggering host notifications."""
+        try:
+            set_clipboard_text(text)
+        except Exception as e:
+            FlowLauncherAPI.show_msg("Clipboard Error", str(e), "images/gt.png")
 
 
 if __name__ == "__main__":
